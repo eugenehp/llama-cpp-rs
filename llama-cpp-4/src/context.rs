@@ -547,6 +547,87 @@ impl<'model> LlamaContext<'model> {
         .ok_or(EmbeddingsError::NonePoolType)
     }
 
+    /// The pooled embedding of pool span `span` from the last batch.
+    ///
+    /// With mean, CLS or last pooling each span set with
+    /// [`LlamaBatchExt::set_pool_span`](crate::llama_batch_ext::LlamaBatchExt::set_pool_span)
+    /// is pooled on its own; this reads one of those rows,
+    /// [`LlamaModel::n_embd_out`] values wide. A decision model's spans hold
+    /// one score each instead: use [`Self::pool_span_score`] for those.
+    ///
+    /// Wraps `llama_get_embeddings_pool_span`.
+    ///
+    /// # Errors
+    ///
+    /// - [`EmbeddingsError::NotEnabled`] when embeddings are off.
+    /// - [`EmbeddingsError::NonePoolType`] unless the context pools with mean,
+    ///   CLS or last pooling — otherwise no span is pooled.
+    /// - [`EmbeddingsError::DecisionHead`] for a decision model, whose span
+    ///   rows are one value wide.
+    /// - [`EmbeddingsError::NonePoolType`] as well when the last batch had no
+    ///   span `span`.
+    ///
+    /// # Panics
+    ///
+    /// * `n_embd_out` does not fit into a usize
+    pub fn embeddings_pool_span(&self, span: i32) -> Result<&[f32], EmbeddingsError> {
+        if !self.embeddings_enabled {
+            return Err(EmbeddingsError::NotEnabled);
+        }
+        if !matches!(
+            self.pooling_type(),
+            LlamaPoolingType::Mean | LlamaPoolingType::Cls | LlamaPoolingType::Last
+        ) {
+            return Err(EmbeddingsError::NonePoolType);
+        }
+        // A decision head's graph claims the span output before pooling can,
+        // so its rows stay one value wide whatever the pooling type: reading
+        // `n_embd_out` of them would run off the allocation.
+        if self.has_decision_head() {
+            return Err(EmbeddingsError::DecisionHead);
+        }
+        self.buffer_at(
+            llama_cpp_sys_4::llama_get_embeddings_pool_span,
+            span,
+            self.embd_row_width(),
+        )
+        .ok_or(EmbeddingsError::NonePoolType)
+    }
+
+    /// The decision-head score of pool span `span` from the last batch.
+    ///
+    /// A decision model writes one value per span: the score of an option
+    /// span, `0` for a question. `None` when the last batch had no such span.
+    /// On a pooling context this is the first value of the pooled embedding,
+    /// which is rarely what you want — see [`Self::embeddings_pool_span`].
+    ///
+    /// Wraps `llama_get_embeddings_pool_span`.
+    #[must_use]
+    pub fn pool_span_score(&self, span: i32) -> Option<f32> {
+        // Every span row is at least one value wide, so reading one is in
+        // bounds for any model and pooling type.
+        self.buffer_at(llama_cpp_sys_4::llama_get_embeddings_pool_span, span, 1)
+            .map(|row| row[0])
+    }
+
+    /// The most pool spans one ubatch accepts: 64 when the context pools, 1024
+    /// for a decision head.
+    ///
+    /// Wraps `llama_n_spans_max`.
+    #[must_use]
+    pub fn n_spans_max(&self) -> u32 {
+        self.get(llama_cpp_sys_4::llama_n_spans_max)
+    }
+
+    /// Whether the model is one of the architectures whose graph writes a
+    /// decision score per span. llama.cpp has no query for this.
+    fn has_decision_head(&self) -> bool {
+        const DECISION_HEAD_ARCHS: &[&str] = &["clef", "clef-omni", "clef2", "vllm-decision2"];
+        self.model
+            .meta_val_str("general.architecture", 64)
+            .is_ok_and(|arch| DECISION_HEAD_ARCHS.contains(&arch.as_str()))
+    }
+
     /// Get the embeddings for the `i`th token in the current context.
     ///
     /// # Returns

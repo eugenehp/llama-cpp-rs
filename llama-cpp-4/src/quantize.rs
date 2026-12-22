@@ -23,7 +23,7 @@
 //! [`LlamaContextParams::with_attn_rot_disabled`]: crate::context::params::LlamaContextParams::with_attn_rot_disabled
 
 use std::ffi::{CString, NulError};
-use std::ptr::null;
+use std::ptr::{null, null_mut};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // LlamaFtype
@@ -667,6 +667,57 @@ impl KvOverride {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// QuantTarget
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// A budget for automatic quantization-type selection.
+///
+/// Instead of one [`LlamaFtype`] mix, llama.cpp picks a type per tensor to hit
+/// the budget at the lowest estimated error. Pass it with
+/// [`QuantizeParams::with_target`]; an imatrix is required.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct QuantTarget(QuantTargetKind);
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum QuantTargetKind {
+    Bpw(f32),
+    SizeBytes(i64),
+}
+
+impl QuantTarget {
+    /// Target an average of `bpw` bits per weight; `0.0` asks for the smallest
+    /// possible model.
+    ///
+    /// `None` unless `bpw` is in `0.0..=16.0`, the range llama.cpp accepts.
+    #[must_use]
+    pub fn bpw(bpw: f32) -> Option<Self> {
+        (0.0..=16.0)
+            .contains(&bpw)
+            .then_some(Self(QuantTargetKind::Bpw(bpw)))
+    }
+
+    /// Target an output file of `bytes` bytes; `0` asks for the smallest
+    /// possible model.
+    ///
+    /// `None` if `bytes` does not fit llama.cpp's signed 64-bit field.
+    #[must_use]
+    pub fn size_bytes(bytes: u64) -> Option<Self> {
+        i64::try_from(bytes)
+            .ok()
+            .map(|b| Self(QuantTargetKind::SizeBytes(b)))
+    }
+
+    /// `(target_bpw, target_size)` as llama.cpp takes them, `-1` meaning unset.
+    fn as_raw(target: Option<Self>) -> (f32, i64) {
+        match target {
+            None => (-1.0, -1),
+            Some(Self(QuantTargetKind::Bpw(bpw))) => (bpw, -1),
+            Some(Self(QuantTargetKind::SizeBytes(bytes))) => (-1.0, bytes),
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // QuantizeParams
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -723,6 +774,9 @@ pub struct QuantizeParams {
     kv_overrides: Vec<KvOverride>,
     tt_overrides: Vec<TensorTypeOverride>,
     prune_layers: Vec<i32>,
+    target: Option<QuantTarget>,
+    target_exclude: Vec<GgmlType>,
+    state_file: Option<CString>,
 }
 
 impl QuantizeParams {
@@ -752,6 +806,9 @@ impl QuantizeParams {
             kv_overrides: Vec::new(),
             tt_overrides: Vec::new(),
             prune_layers: Vec::new(),
+            target: None,
+            target_exclude: Vec::new(),
+            state_file: None,
         }
     }
 
@@ -874,6 +931,40 @@ impl QuantizeParams {
         self
     }
 
+    /// Pick each tensor's type automatically to meet a size budget, instead of
+    /// applying the `ftype` mix.
+    ///
+    /// Requires an imatrix ([`Self::with_imatrix`]) — llama.cpp fails the
+    /// quantization without one — and overrides [`Self::with_pure`]. Tensor
+    /// type overrides and the output / token-embedding types stay pinned.
+    /// Scoring is estimated from the weights and the imatrix.
+    #[must_use]
+    pub fn with_target(mut self, target: QuantTarget) -> Self {
+        self.target = Some(target);
+        self
+    }
+
+    /// Never pick `ty` during [`Self::with_target`] selection. May be called
+    /// repeatedly. A type pinned by an override is kept regardless.
+    #[must_use]
+    pub fn with_target_exclude(mut self, ty: GgmlType) -> Self {
+        if !self.target_exclude.contains(&ty) {
+            self.target_exclude.push(ty);
+        }
+        self
+    }
+
+    /// File where [`Self::with_target`] selection saves its per-tensor
+    /// measurements, and reuses them on a later run with the same model.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NulError`] if `path` contains an interior null byte.
+    pub fn with_state_file(mut self, path: impl Into<Vec<u8>>) -> Result<Self, NulError> {
+        self.state_file = Some(CString::new(path)?);
+        Ok(self)
+    }
+
     /// Build the raw C struct, together with the temporary backing storage
     /// that must outlive the struct.  Returns `(raw_params, _guards)`.
     ///
@@ -980,6 +1071,16 @@ impl QuantizeParams {
         let mut prune_c = self.prune_layers.clone();
         prune_c.push(-1);
 
+        // ── target_exclude ──────────────────────────────────────────────────
+        // GGML_TYPE_COUNT-terminated
+        let exclude_c: Vec<llama_cpp_sys_4::ggml_type> = self
+            .target_exclude
+            .iter()
+            .map(|&ty| ty as llama_cpp_sys_4::ggml_type)
+            .chain(std::iter::once(llama_cpp_sys_4::GGML_TYPE_COUNT))
+            .collect();
+        let (target_bpw, target_size) = QuantTarget::as_raw(self.target);
+
         // ── assemble ────────────────────────────────────────────────────────
         let raw = llama_cpp_sys_4::llama_model_quantize_params {
             nthread: self.nthread,
@@ -1021,6 +1122,23 @@ impl QuantizeParams {
             } else {
                 prune_c.as_ptr()
             },
+            // Activations, statistics and delta-KL probes come from the newer
+            // imatrix format, which this crate does not load; without them
+            // llama.cpp scores candidate types from the weights and imatrix.
+            activations: null(),
+            statistics: null(),
+            stats_schema: null(),
+            target_bpw,
+            target_size,
+            state_file: self.state_file.as_ref().map_or(null(), |p| p.as_ptr()),
+            target_exclude: if self.target_exclude.is_empty() {
+                null()
+            } else {
+                exclude_c.as_ptr()
+            },
+            abort_callback: None,
+            abort_callback_data: null_mut(),
+            dkl_probes: null(),
         };
 
         RawQuantizeParamsGuard {
@@ -1029,19 +1147,22 @@ impl QuantizeParams {
             _kv_c: kv_c,
             _tt_c: tt_c,
             _prune_c: prune_c,
+            _exclude_c: exclude_c,
             _marker: std::marker::PhantomData,
         }
     }
 }
 
 /// Temporary storage that keeps the C pointers inside a raw
-/// `llama_model_quantize_params` valid.  Dropped after the quantize call.
+/// `llama_model_quantize_params` valid.  Dropped after the quantize call, or
+/// with the [`QuantPreview`] that holds it.
 pub(crate) struct RawQuantizeParamsGuard<'a> {
     pub(crate) raw: llama_cpp_sys_4::llama_model_quantize_params,
     _imatrix_c: Vec<llama_cpp_sys_4::llama_model_imatrix_data>,
     _kv_c: Vec<llama_cpp_sys_4::llama_model_kv_override>,
     _tt_c: Vec<llama_cpp_sys_4::llama_model_tensor_override>,
     _prune_c: Vec<i32>,
+    _exclude_c: Vec<llama_cpp_sys_4::ggml_type>,
     // tie lifetime to the source QuantizeParams so the string/data
     // pointers inside imatrix_c and tt_c stay valid
     _marker: std::marker::PhantomData<&'a QuantizeParams>,
@@ -1129,11 +1250,26 @@ pub fn attn_rot_disabled() -> bool {
 /// the per-tensor answer differs from the ftype's nominal type.
 ///
 /// Wraps `llama_quant_init` / `llama_quant_free`.
-#[derive(Debug)]
 pub struct QuantPreview<'model> {
     qs: std::ptr::NonNull<llama_cpp_sys_4::quantize_state_impl>,
+    // `llama_quant_init` keeps the params *pointer* and reads through it on
+    // every later call, so the raw params — and the buffers they point into —
+    // must outlive `qs`. `Drop` frees `qs` first; the fields then drop in
+    // declaration order, the guard before the params it borrows. Both are
+    // boxed so moving `Self` does not move what llama.cpp points at.
+    _raw: Box<RawQuantizeParamsGuard<'static>>,
+    params: Box<QuantizeParams>,
     // The state borrows the model it was built from.
     _model: std::marker::PhantomData<&'model crate::model::LlamaModel>,
+}
+
+impl std::fmt::Debug for QuantPreview<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QuantPreview")
+            .field("qs", &self.qs)
+            .field("params", &self.params)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Drop for QuantPreview<'_> {
@@ -1155,17 +1291,28 @@ impl<'model> QuantPreview<'model> {
         model: &'model crate::model::LlamaModel,
         params: &QuantizeParams,
     ) -> Result<Self, QuantPreviewError> {
-        let guard = params.to_raw();
+        let params = Box::new(params.clone());
+        // SAFETY: only the lifetime changes. The guard borrows `*params`, a
+        // heap allocation that does not move when the box does, and `Self`
+        // drops the guard before the params (see the field order).
+        let guard = Box::new(unsafe {
+            std::mem::transmute::<RawQuantizeParamsGuard<'_>, RawQuantizeParamsGuard<'static>>(
+                params.to_raw(),
+            )
+        });
         // The guarded wrapper: `llama_quant_init` throws for a model it cannot
         // quantize, and that unwinding into Rust aborts the process.
-        // SAFETY: the arguments are either scalars or pointers that outlive the call, and
-        // the library owns whatever it returns.
+        // SAFETY: `guard.raw` and everything it points into live as long as
+        // the returned state, which `Self` keeps alongside them; the library
+        // owns whatever it returns.
         let qs = unsafe {
             llama_cpp_sys_4::llama_quant_init_guarded(model.model.as_ptr(), &raw const guard.raw)
         };
         std::ptr::NonNull::new(qs)
             .map(|qs| Self {
                 qs,
+                _raw: guard,
+                params,
                 _model: std::marker::PhantomData,
             })
             .ok_or(QuantPreviewError::Init)

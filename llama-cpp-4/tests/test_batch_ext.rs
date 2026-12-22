@@ -526,10 +526,11 @@ fn a_state_embedding_is_refused_by_a_default_context() {
     );
 }
 
-/// The decision-head marking is a no-op for a normal model, but it must round
-/// trip through the mangled `llama-ext.h` entry point without failing.
+/// Pool spans and attention scopes round trip through the mangled
+/// `llama-ext.h` entry points, and the Rust side rejects the ids llama.cpp
+/// would.
 #[test]
-fn decision_order_can_be_set() {
+fn pool_spans_and_attn_scopes_can_be_set() {
     let _guard = llama_guard();
     let Some(model) = load_full_model() else {
         skip_no_model();
@@ -537,14 +538,28 @@ fn decision_order_can_be_set() {
     };
 
     let ctx = context(&model);
+    assert!(ctx.n_spans_max() > 0);
     let mut batch = LlamaBatchExt::new(&ctx).expect("init batch_ext");
     let entry = batch.add_token(LlamaToken(0), 0).expect("add token");
+    batch.set_pool_span(entry, 1).expect("set pool span");
     batch
-        .set_decision_order(entry, LlamaDecisionOrder::QuestionChoice)
-        .expect("set decision order");
-    batch
-        .set_decision_order(entry, LlamaDecisionOrder::None)
-        .expect("reset decision order");
+        .set_pool_span_type(1, LlamaPoolSpanType::DecisionQuestionChoice)
+        .expect("set pool span type");
+    batch.set_pool_span(entry, 0).expect("clear pool span");
+    batch.set_attn_scope(entry, 1).expect("set attn scope");
+
+    assert_eq!(
+        batch.set_pool_span(entry, -1),
+        Err(BatchExtError::InvalidSpan(-1))
+    );
+    assert_eq!(
+        batch.set_pool_span_type(0, LlamaPoolSpanType::DecisionOption),
+        Err(BatchExtError::InvalidSpan(0))
+    );
+    assert_eq!(
+        batch.set_attn_scope(entry, -1),
+        Err(BatchExtError::InvalidAttnScope(-1))
+    );
 }
 
 /// A second sequence id on an entry has to be within the context's `n_seq_max`.

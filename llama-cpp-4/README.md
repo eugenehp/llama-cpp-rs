@@ -13,7 +13,7 @@ reliable, multimodal input (`mtmd`), speculative decoding including MTP and
 EAGLE3, quantization, LoRA, RPC, and tensor capture, alongside the usual
 tokenize / decode / sample loop.
 
-**llama.cpp version:** `1c2adc75f6 (b12388, incl. v1.0.0)` · **Crate version:** 0.12.0
+**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` · **Crate version:** 0.13.0
 
 ---
 
@@ -21,12 +21,12 @@ tokenize / decode / sample loop.
 
 ```toml
 [dependencies]
-llama-cpp-4 = "0.12.0"
+llama-cpp-4 = "0.13.0"
 
 # GPU support (pick one or more)
-# llama-cpp-4 = { version = "0.12.0", features = ["cuda"] }
-# llama-cpp-4 = { version = "0.12.0", features = ["metal"] }
-# llama-cpp-4 = { version = "0.12.0", features = ["vulkan"] }
+# llama-cpp-4 = { version = "0.13.0", features = ["cuda"] }
+# llama-cpp-4 = { version = "0.13.0", features = ["metal"] }
+# llama-cpp-4 = { version = "0.13.0", features = ["vulkan"] }
 ```
 
 ---

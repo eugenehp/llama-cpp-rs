@@ -172,6 +172,81 @@ fn tool_choice_required_yields_a_grammar() {
     );
 }
 
+const TWO_TOOLS: &str = r#"[{
+    "type": "function",
+    "function": {
+        "name": "get_weather",
+        "description": "Get the current weather for a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"]
+        }
+    }
+}, {
+    "type": "function",
+    "function": {
+        "name": "get_time",
+        "description": "Get the current time in a city.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"]
+        }
+    }
+}]"#;
+
+/// A named function narrows the *grammar* to that tool, while the template
+/// still sees both — upstream's named tool choice (#31564).
+#[test]
+fn named_tool_choice_narrows_the_grammar_to_one_tool() {
+    let Some(tmpls) = templates() else {
+        eprintln!("SKIP: no test model available");
+        return;
+    };
+    let applied = tmpls
+        .apply(
+            &ChatApplyParams::new(r#"[{"role":"user","content":"Time in Tokyo?"}]"#)
+                .with_tools(TWO_TOOLS)
+                .with_tool_choice_oaicompat(
+                    r#"{"type":"function","function":{"name":"get_time"}}"#,
+                ),
+        )
+        .expect("apply");
+
+    assert!(
+        applied.grammar.contains("get_time"),
+        "grammar does not mention the named tool: {}",
+        applied.grammar
+    );
+    assert!(
+        !applied.grammar.contains("get_weather"),
+        "grammar still allows the other tool: {}",
+        applied.grammar
+    );
+    assert!(
+        applied.prompt.contains("get_weather"),
+        "the other tool should stay visible to the template"
+    );
+}
+
+/// Naming a function that is not among the tools is refused by llama.cpp
+/// rather than producing a grammar that references nothing.
+#[test]
+fn named_tool_choice_rejects_an_unknown_function() {
+    let Some(tmpls) = templates() else {
+        eprintln!("SKIP: no test model available");
+        return;
+    };
+    assert!(tmpls
+        .apply(
+            &ChatApplyParams::new(r#"[{"role":"user","content":"hi"}]"#)
+                .with_tools(WEATHER_TOOL)
+                .with_tool_choice_oaicompat(r#"{"type":"function","function":{"name":"nope"}}"#,),
+        )
+        .is_err());
+}
+
 /// The point of the whole exercise: with `tool_choice: auto` the grammar must
 /// be *lazy* and carry triggers. A non-lazy grammar applied from token zero is
 /// what stops a thinking model ever opening its reasoning block — the exact

@@ -311,6 +311,10 @@ pub enum EmbeddingsError {
     /// The given sequence index exceeds the max sequence id
     #[error("Can't use sequence embeddings with a model supporting only LLAMA_POOLING_TYPE_NONE")]
     NonePoolType,
+    /// The model's decision head writes one score per span, not a pooled
+    /// embedding; read it with [`LlamaContext::pool_span_score`](context::LlamaContext::pool_span_score)
+    #[error("a decision head writes one score per span, not a pooled embedding")]
+    DecisionHead,
 }
 
 /// Decode a error from llama.cpp into a [`DecodeError`].

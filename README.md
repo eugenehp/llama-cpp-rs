@@ -20,7 +20,7 @@ mismatched draft/target pair is a typed Rust error, not a dead process.
 | [`llama-cpp-4`](llama-cpp-4/) | Safe high-level API | [![](https://img.shields.io/crates/v/llama-cpp-4.svg)](https://crates.io/crates/llama-cpp-4) |
 | [`llama-cpp-sys-4`](llama-cpp-sys-4/) | Raw bindgen bindings | [![](https://img.shields.io/crates/v/llama-cpp-sys-4.svg)](https://crates.io/crates/llama-cpp-sys-4) |
 
-**llama.cpp version:** `1c2adc75f6 (b12388, incl. v1.0.0)` (Nov 2026)
+**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` (Dec 2026)
 
 ---
 
@@ -28,7 +28,7 @@ mismatched draft/target pair is a typed Rust error, not a dead process.
 
 ```toml
 [dependencies]
-llama-cpp-4 = "0.12.0"
+llama-cpp-4 = "0.13.0"
 ```
 
 Import the common types with the prelude:
@@ -187,7 +187,7 @@ Environment overrides:
 | Variable | Description |
 |---|---|
 | `LLAMA_PREBUILT_DIR` | Use a local directory (skips download) |
-| `LLAMA_PREBUILT_TAG` | Release tag to download (default: crate version, e.g. `v0.12.0`) |
+| `LLAMA_PREBUILT_TAG` | Release tag to download (default: crate version, e.g. `v0.13.0`) |
 | `LLAMA_PREBUILT_REPO` | GitHub `owner/repo` (default: `eugenehp/llama-cpp-rs`) |
 | `LLAMA_PREBUILT_URL` | Full URL override for the tarball |
 | `LLAMA_PREBUILT_OFF` | Set to `1` to disable auto-download |
@@ -876,7 +876,7 @@ running the binary directly fails with `libggml-base.so.0: cannot open shared
 object file`, or `Library not loaded: @rpath/libggml-base.1.dylib` on macOS. To sidestep runtime lookup entirely, link statically instead:
 
 ```toml
-llama-cpp-4 = { version = "0.12.0", default-features = false }
+llama-cpp-4 = { version = "0.13.0", default-features = false }
 ```
 
 ---
@@ -1034,7 +1034,7 @@ See also [bitnet-cpp-rs](https://github.com/eugenehp/bitnet-cpp-rs) for highly-q
   author    = {Hauptmann, Eugene},
   title     = {{llama-cpp-4}: llama-cpp {Rust} wrapper},
   year      = {2025},
-  version   = {0.12.0},
+  version   = {0.13.0},
   url       = {https://github.com/eugenehp/llama-cpp-rs},
 }
 ```

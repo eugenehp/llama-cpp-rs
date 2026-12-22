@@ -64,7 +64,7 @@ common_json prompt_parts_to_json(const common_chat_prompt & prompt) {
     for (const auto & part : prompt.parts) {
         auto entry = common_json::object();
         entry["text"]     = part.text;
-        entry["is_input"] = part.is_input;
+        entry["is_input"] = part.is_input();
         arr.push_back(entry);
     }
     return arr;
@@ -227,6 +227,16 @@ int32_t chat_shim_templates_apply(
                 inputs.tools =
                     common_chat_tools_parse_oaicompat(common_json::parse(params->tools_json));
             }
+            if (!blank(params->tool_choice_json)) {
+                // Upstream parses and validates the named functions against
+                // the tools; a bad name throws `invalid_argument`, reported
+                // like any other malformed input.
+                inputs.tool_choice = common_chat_tool_choice_parse_oaicompat(
+                    common_json::parse(params->tool_choice_json), inputs.tools);
+            } else {
+                inputs.tool_choice =
+                    static_cast<common_chat_tool_choice_mode>(params->tool_choice);
+            }
             if (!blank(params->template_kwargs_json)) {
                 const auto kwargs = common_json::parse(params->template_kwargs_json);
                 for (const auto & [key, value] : kwargs.items()) {
@@ -247,7 +257,6 @@ int32_t chat_shim_templates_apply(
         inputs.enable_thinking       = params->enable_thinking;
         inputs.add_bos               = params->add_bos;
         inputs.add_eos               = params->add_eos;
-        inputs.tool_choice     = static_cast<common_chat_tool_choice>(params->tool_choice);
         inputs.reasoning_format = static_cast<common_reasoning_format>(params->reasoning_format);
         inputs.force_pure_content = params->force_pure_content;
 
@@ -396,7 +405,10 @@ int32_t chat_shim_tool_choice_parse_oaicompat(const char * value, int32_t * out_
         return LLAMA_SHIM_INVALID_ARG;
     }
     return guard([&]() -> int32_t {
-        *out_choice = static_cast<int32_t>(common_chat_tool_choice_parse_oaicompat(value));
+        // Only the bare-string modes reach here, so no tool list is needed to
+        // resolve named choices.
+        *out_choice = static_cast<int32_t>(
+            common_chat_tool_choice_parse_oaicompat(std::string(value), {}).mode);
         return LLAMA_SHIM_OK;
     });
 }

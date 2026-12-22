@@ -1,5 +1,124 @@
 # Changelog
 
+## [0.13.0] - 2026-12-21
+
+### Breaking
+
+- **The RPC wire protocol went `10.0.0` → `12.0.0`.** An `rpc`-feature client
+  built here cannot talk to an `rpc-server` from 0.12.0 or earlier; upgrade
+  both ends together. Context state is *not* affected —
+  `LLAMA_SESSION_VERSION` (11) and `LLAMA_STATE_SEQ_VERSION` (4) are unchanged,
+  so saved state still loads.
+- **`LlamaDecisionOrder` and `LlamaBatchExt::set_decision_order` are gone**,
+  replaced by pool spans (llama.cpp #33305). Upstream stopped marking
+  decision-head roles on each entry; an entry now joins a numbered span and
+  the span carries the role:
+  - [`LlamaBatchExt::set_pool_span`] puts an entry into a span (`0` = none),
+    [`LlamaBatchExt::set_pool_span_type`] gives the span a
+    [`LlamaPoolSpanType`] — `DecisionOption`, `DecisionQuestionChoice`, … for
+    a decision head, `Default` to pool it with the context's pooling type.
+  - Migration: where you wrote `set_decision_order(entry, Option)`, give each
+    option's run of entries its own span id with `set_pool_span`, and call
+    `set_pool_span_type(id, LlamaPoolSpanType::DecisionOption)` once per span.
+- **`BatchExtError` and `EmbeddingsError` gained variants** (`InvalidSpan`,
+  `InvalidAttnScope`; `DecisionHead`), which breaks exhaustive matches.
+- **`llama_cpp_sys_4::llama_model_quantize_params` no longer derives
+  `PartialEq`.** It now holds a function pointer (`abort_callback`), and
+  comparing those trips rustc's `unpredictable_function_pointer_comparisons`.
+
+### Added
+
+- **Per-span results.** [`LlamaContext::embeddings_pool_span`] reads one
+  pooled embedding per span under mean/CLS/last pooling — several pooled
+  vectors from one sequence in one pass, which upstream previously did only
+  per sequence. [`LlamaContext::pool_span_score`] reads a decision head's
+  score for an option span. [`LlamaContext::n_spans_max`] reports the
+  per-ubatch span limit (64 when pooling, 1024 for a decision head).
+  - The two getters are split because upstream returns a bare pointer whose
+    row is `n_embd_out` values wide when pooling but **one** value for a
+    decision head. `embeddings_pool_span` refuses decision architectures
+    (`clef`, `clef-omni`, `clef2`, `vllm-decision2`) with
+    `EmbeddingsError::DecisionHead` rather than read past the row;
+    `pool_span_score` reads only the first value, which is in bounds for
+    every model.
+- **Named tool choice.** [`ChatApplyParams::with_tool_choice_oaicompat`] takes
+  an `OpenAI` `tool_choice` as JSON — `{"type": "function", ...}` to require
+  one tool, `{"type": "allowed_tools", ...}` to restrict the model to a
+  subset — and hands it to llama.cpp's own parser (#31564), which narrows the
+  grammar while every tool stays visible to the template, and rejects a name
+  that does not match exactly one supplied tool.
+- **Size-targeted quantization.** [`QuantizeParams::with_target`] takes a
+  [`QuantTarget`] — `QuantTarget::bpw(4.5)` or `QuantTarget::size_bytes(n)` —
+  and llama.cpp picks each tensor's type to meet it at the lowest estimated
+  error, instead of applying one `ftype` mix. Requires an imatrix.
+  `with_target_exclude` keeps a type out of the search, and `with_state_file`
+  saves the per-tensor measurements for reuse. The newer imatrix inputs
+  (activations, statistics, delta-KL probes) are not wired up, so scoring is
+  the estimated mode.
+- [`LlamaBatchExt::set_attn_scope`], wrapping
+  `llama_batch_ext_set_attn_scope` (the successor of the decision-group
+  marking): entries after a shared prefix in scope `k > 0` are hidden from
+  other scopes in full-attention layers.
+
+### Changed
+
+- **llama.cpp**: vendored submodule updated to `a6e8ceb47e` (tag `b13588`) from
+  `1c2adc75f6` (`b12388`) — 1,200 upstream commits spanning the
+  **`v1.1.0`** and **`v1.2.0`** releases.
+  - Patches `0003`–`0005` apply unchanged, in sequence, with a strict
+    `git apply`.
+  - `chat_shim`: `common_chat_tool_choice` became a struct (a mode plus
+    allowed tool names, for upstream's new named tool choice, #31564), and
+    `common_chat_prompt_part::is_input` became a method over a `mark`
+    bitmask. The mode-only `tool_choice` field still works; the named form is
+    the new `tool_choice_json` field (see Added).
+  - `QuantizeParams` fills the ten new `llama_model_quantize_params` fields
+    (automatic bpw/size targeting, delta-KL probes, abort callback) with
+    upstream's defaults, i.e. off.
+  - New `ggml-hrx` backend directory added to the sys crate's `include` list:
+    `GGML_HRX` defaults off, but `ggml_add_backend(HRX)` is called
+    unconditionally, so a package without it fails to configure.
+- Dependencies refreshed with `cargo update` in both `Cargo.lock` and
+  `examples/rpc/Cargo.lock`, superseding dependabot #387–#391 (`cc` 1.15.0,
+  `tar` 0.4.47, `tokio` 1.55.0, `tracing` 0.1.45, `tracing-subscriber`
+  0.3.24) and the bot bump #392 (which pinned `b13559`).
+- Manifest requirements raised to the latest compatible releases with
+  `cargo upgrade` (`cc` 1.15, `thiserror` 2.0.21, `anyhow` 1.0.105, `clap`
+  4.6.10, `encoding_rs` 0.8.44, `flate2` 1.1, `glob` 0.3.4, …).
+- **The prebuilt downloader moved to `ureq` 3** (from 2.12). It stays on
+  rustls with `ring`: ureq 3's own `rustls` feature would add `aws-lc-rs`, a
+  large C build, to every build of the sys crate, so the agent is given the
+  `ring` provider explicitly. Checked by downloading a `v0.12.0` release
+  asset. ureq 3 no longer pulls `url`/`idna`/`icu_*`, so the dependency
+  graph's MSRV floor is now 1.85; `rust-version` stays 1.88 until the `msrv`
+  job is run on a lower value.
+- **`examples/server` forwards a named `tool_choice` to llama.cpp** instead of
+  dropping the other tools from the request: the grammar still forces the
+  named function, but the template now describes every tool the client sent,
+  as `OpenAI` does.
+
+### Fixed
+
+- **`QuantPreview` read freed memory.** `llama_quant_init` keeps the pointer
+  to its `llama_model_quantize_params` and reads through it on every later
+  call, but `QuantPreview::new` dropped the Rust-side params on return, so
+  `allows_quantization` and `compute_types` read a dead stack frame. It
+  happened to keep its old contents until the params struct grew in this
+  bump, when `compute_types` began rejecting tensors `allows_quantization` had
+  just accepted. The preview now owns its params for as long as llama.cpp can
+  read them.
+
+[`LlamaBatchExt::set_pool_span`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/llama_batch_ext/struct.LlamaBatchExt.html#method.set_pool_span
+[`LlamaBatchExt::set_pool_span_type`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/llama_batch_ext/struct.LlamaBatchExt.html#method.set_pool_span_type
+[`LlamaBatchExt::set_attn_scope`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/llama_batch_ext/struct.LlamaBatchExt.html#method.set_attn_scope
+[`LlamaPoolSpanType`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/llama_batch_ext/enum.LlamaPoolSpanType.html
+[`LlamaContext::embeddings_pool_span`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/context/struct.LlamaContext.html#method.embeddings_pool_span
+[`LlamaContext::pool_span_score`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/context/struct.LlamaContext.html#method.pool_span_score
+[`LlamaContext::n_spans_max`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/context/struct.LlamaContext.html#method.n_spans_max
+[`ChatApplyParams::with_tool_choice_oaicompat`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/chat/struct.ChatApplyParams.html#method.with_tool_choice_oaicompat
+[`QuantizeParams::with_target`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/quantize/struct.QuantizeParams.html#method.with_target
+[`QuantTarget`]: https://docs.rs/llama-cpp-4/0.13.0/llama_cpp_4/quantize/struct.QuantTarget.html
+
 ## [0.12.0] - 2026-11-14
 
 ### Breaking

@@ -36,10 +36,10 @@ use crate::{bad_request, HttpError};
 
 /// What the caller asked the model to do with the tools.
 ///
-/// This mirrors `OpenAI` rather than llama.cpp: `OpenAI` can name a specific
-/// function, which `common_chat_tool_choice` cannot express. That case is
-/// handled by narrowing the tool list to the named function and asking for
-/// [`ChatToolChoice::Required`] — see [`ToolChoice::apply_to`].
+/// This mirrors `OpenAI`. A named function goes to llama.cpp as-is through
+/// [`ChatApplyParams::with_tool_choice_oaicompat`]: the grammar is narrowed to
+/// that tool while the template still sees every tool — see
+/// [`ToolChoice::apply_to`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolChoice {
     None,
@@ -55,41 +55,38 @@ impl ToolChoice {
         match self {
             Self::None => ChatToolChoice::None,
             Self::Auto => ChatToolChoice::Auto,
-            // A named function is "required", narrowed to one tool.
+            // A named function is "required"; `apply_to` narrows it to one
+            // tool through the `OpenAI` JSON form instead.
             Self::Required | Self::Function(_) => ChatToolChoice::Required,
         }
     }
 
-    /// Narrow `tools` to the named function when this is
-    /// [`ToolChoice::Function`], leaving it untouched otherwise.
+    /// Check that a [`ToolChoice::Function`] names a supplied tool.
+    ///
+    /// llama.cpp refuses an unknown name too, but its error surfaces from
+    /// template application; checking here gives the caller a 400 that names
+    /// the problem.
     ///
     /// # Errors
     ///
-    /// Returns an error if the named function is not among the supplied tools —
-    /// forcing a call to a tool the model was never told about would produce a
-    /// grammar referencing nothing.
-    fn narrow_tools(&self, tools: &[Value]) -> Result<Vec<Value>, HttpError> {
+    /// Returns an error if the named function is not among the supplied tools.
+    fn check_named_tool(&self, tools: &[Value]) -> Result<(), HttpError> {
         let Self::Function(name) = self else {
-            return Ok(tools.to_vec());
+            return Ok(());
         };
-        let matched: Vec<Value> = tools
-            .iter()
-            .filter(|t| tool_name(t) == Some(name.as_str()))
-            .cloned()
-            .collect();
-        if matched.is_empty() {
+        if !tools.iter().any(|t| tool_name(t) == Some(name.as_str())) {
             return Err(bad_request(format!(
                 "tool_choice names '{name}' but it is not in 'tools'"
             )));
         }
-        Ok(matched)
+        Ok(())
     }
 
     /// Fold this choice into a [`ChatApplyParams`] alongside `tools`.
     ///
     /// # Errors
     ///
-    /// Propagates [`Self::narrow_tools`].
+    /// Propagates [`Self::check_named_tool`].
     pub fn apply_to(
         &self,
         params: ChatApplyParams,
@@ -105,10 +102,14 @@ impl ToolChoice {
                 params.with_tools(Value::Array(tools.to_vec()).to_string())
             });
         }
-        let narrowed = self.narrow_tools(tools)?;
-        Ok(params
-            .with_tools(Value::Array(narrowed).to_string())
-            .with_tool_choice(self.as_chat()))
+        self.check_named_tool(tools)?;
+        let params = params.with_tools(Value::Array(tools.to_vec()).to_string());
+        Ok(match self {
+            Self::Function(name) => params.with_tool_choice_oaicompat(
+                json!({"type": "function", "function": {"name": name}}).to_string(),
+            ),
+            _ => params.with_tool_choice(self.as_chat()),
+        })
     }
 }
 
@@ -531,21 +532,19 @@ mod tests {
         assert!(parse_tool_choice(&json!({"tool_choice": {"type": "magic"}})).is_err());
     }
 
-    // ── narrowing for a named function ──────────────────────────────────────
+    // ── named functions ─────────────────────────────────────────────────────
 
-    /// Naming a function must reduce the tool list to that one, so the grammar
-    /// llama.cpp builds can only express a call to it.
+    /// Naming a supplied function is accepted; llama.cpp narrows the grammar,
+    /// so the tool list itself is left whole.
     #[test]
-    fn named_function_narrows_the_tool_list() {
+    fn named_function_in_tools_is_accepted() {
         let tools = vec![
             weather_tool(),
             json!({"type":"function","function":{"name":"other","parameters":{}}}),
         ];
-        let narrowed = ToolChoice::Function("get_weather".to_owned())
-            .narrow_tools(&tools)
-            .unwrap();
-        assert_eq!(narrowed.len(), 1);
-        assert_eq!(tool_name(&narrowed[0]), Some("get_weather"));
+        assert!(ToolChoice::Function("get_weather".to_owned())
+            .check_named_tool(&tools)
+            .is_ok());
     }
 
     /// Forcing a tool the model was never given would build a grammar
@@ -554,15 +553,15 @@ mod tests {
     fn named_function_not_in_tools_is_error() {
         let tools = vec![weather_tool()];
         assert!(ToolChoice::Function("nope".to_owned())
-            .narrow_tools(&tools)
+            .check_named_tool(&tools)
             .is_err());
     }
 
     #[test]
-    fn non_named_choices_leave_the_tool_list_alone() {
+    fn non_named_choices_need_no_check() {
         let tools = vec![weather_tool(), json!({"name": "b", "parameters": {}})];
         for choice in [ToolChoice::Auto, ToolChoice::Required, ToolChoice::None] {
-            assert_eq!(choice.narrow_tools(&tools).unwrap().len(), 2);
+            assert!(choice.check_named_tool(&tools).is_ok());
         }
     }
 

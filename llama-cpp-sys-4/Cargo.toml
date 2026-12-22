@@ -1,12 +1,13 @@
 [package]
 name = "llama-cpp-sys-4"
 description = "Low Level Bindings to llama.cpp"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
-# The floor is set by the dependency graph, not by this crate's own syntax.
-# `llama-cpp-sys-4`'s `ureq` build-dependency pulls url -> idna -> icu_*, which
-# declare 1.88; this crate's own code only needs 1.82 (for `&raw const`). Lower
-# it only after checking the graph again:
+# The floor was set by the dependency graph, not by this crate's own syntax:
+# ureq 2 pulled url -> idna -> icu_*, which declare 1.88. ureq 3 does not, and
+# the graph now declares at most 1.85; this crate's own code only needs 1.82
+# (for `&raw const`). Lower it only after the `msrv` CI job passes on the new
+# value, and recheck the graph with:
 #   cargo metadata | jq -r '.packages[]|select(.rust_version)|.rust_version'
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -100,6 +101,9 @@ include = [
     "/llama.cpp/ggml/src/ggml-et/**/*",
     "/llama.cpp/ggml/src/ggml-hexagon/**/*",
     "/llama.cpp/ggml/src/ggml-hip/**/*",
+    # GGML_HRX (experimental) defaults OFF but is registered unconditionally,
+    # the same trap as ET and OPENVINO above.
+    "/llama.cpp/ggml/src/ggml-hrx/**/*",
     "/llama.cpp/ggml/src/ggml-metal/**/*",
     "/llama.cpp/ggml/src/ggml-musa/**/*",
     "/llama.cpp/ggml/src/ggml-opencl/**/*",
@@ -125,8 +129,9 @@ include = [
     # Two were missed that way: `tuning` (guarded by GGML_METAL, so the `metal`
     # feature plus the default `mtmd` broke the published 0.8.0 — reported in
     # #346) and `connect` (guarded by LLAMA_CONNECT, reachable since the
-    # LLAMA_* passthrough landed). `ui` is the remaining omission and is safe:
-    # it needs LLAMA_BUILD_SERVER, which build.rs always forces OFF.
+    # LLAMA_* passthrough landed). The web UI (`ui/apps/chat`, moved out of
+    # `tools/ui` upstream) is the remaining omission and is safe: it is only
+    # added under LLAMA_BUILD_SERVER, which build.rs always forces OFF.
     "/llama.cpp/tools/CMakeLists.txt",
     # All tools sources — cmake's tools/CMakeLists.txt unconditionally
     # add_subdirectory()s every tool, so all must be present.
@@ -169,15 +174,18 @@ include = [
 bindgen = { workspace = true }
 cc = { workspace = true, features = ["parallel"] }
 cmake = "0.1"
-flate2 = "1.0"
-glob = "0.3.3"
+flate2 = "1.1"
+glob = "0.3.4"
 patch-apply = "0.8.3"
 tar = "0.4"
 # Reading `[package.metadata.llama-cpp-sys-4]` and `llama-cpp.toml`. `toml_edit`
 # rather than `toml` because the latter gates its document type behind serde,
 # which a sys crate has no reason to pull into its build graph.
 toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
-ureq = { version = "2.12", default-features = false, features = ["tls"] }
+ureq = { version = "3.3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# ureq 3's `rustls` feature brings `aws-lc-rs`, a large C build, into every
+# build of this crate; ureq 2 used `ring`, so keep it and hand ureq the provider.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winreg = "0.56"

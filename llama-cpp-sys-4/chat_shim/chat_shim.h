@@ -126,6 +126,11 @@ struct chat_shim_apply_params {
     // `parse_tool_calls` / `reasoning_in_content` flags upstream dropped, which
     // could not survive the move to a prebuilt parser.
     bool         force_pure_content;
+    // An OpenAI `tool_choice` as JSON: a string ("auto", "required", "none")
+    // or an object naming functions (`{"type":"function",...}`,
+    // `{"type":"allowed_tools",...}`). When set it replaces `tool_choice`, and
+    // every named function must match exactly one tool in `tools_json`.
+    const char * tool_choice_json;
 };
 
 // Everything `apply` produces, as offsets into one packed buffer. Each region

@@ -2661,6 +2661,7 @@ fn main() {
         .no_partialeq("llama_context_params")
         .no_partialeq("llama_sampler_i")
         .no_partialeq("llama_opt_params")
+        .no_partialeq("llama_model_quantize_params")
         .allowlist_function("ggml_.*")
         .allowlist_type("ggml_.*")
         // `#define GGML_MROPE_SECTIONS 4` — the number of positions an

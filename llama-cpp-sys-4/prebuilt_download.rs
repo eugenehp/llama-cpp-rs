@@ -227,18 +227,41 @@ fn download_and_extract(url: &str, extract_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// An agent on rustls with the `ring` provider.
+///
+/// ureq 3's own `rustls` feature would select `aws-lc-rs`, a large C build
+/// added to every build of this crate; ureq 2 used `ring`, so pass that in
+/// explicitly rather than relying on a process-wide default provider.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider` for lacking
+/// post-quantum key exchange, to steer users to `aws-lc-rs`. ureq 2 used the
+/// same provider internally, and fetching a release archive does not warrant
+/// the C build, so the deprecation is allowed here.
+#[allow(deprecated)]
+fn http_agent() -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::Rustls)
+        .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .build();
+    ureq::Agent::config_builder().tls_config(tls).build().into()
+}
+
 fn download_file(url: &str, dest: &Path) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let partial = dest.with_extension("partial");
-    let response = ureq::get(url)
+    // ureq 3 reports a non-2xx status as `Error::StatusCode`, so a response
+    // that gets here is a success.
+    let response = http_agent()
+        .get(url)
         .call()
         .map_err(|e| format!("HTTP GET {url}: {e}"))?;
-    if !(200..300).contains(&response.status()) {
-        return Err(format!("HTTP {} for {url}", response.status()));
-    }
-    let mut reader = response.into_reader();
+    // Streams to disk with no size cap, as ureq 2's reader did; the archives
+    // are tens of MB, past the 10 MB default of ureq's buffering helpers.
+    let mut reader = response.into_body().into_reader();
     let mut file = File::create(&partial).map_err(|e| e.to_string())?;
     copy(&mut reader, &mut file).map_err(|e| e.to_string())?;
     fs::rename(&partial, dest).map_err(|e| e.to_string())?;

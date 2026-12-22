@@ -1,12 +1,13 @@
 [package]
 name = "llama-cpp-4"
 description = "llama.cpp bindings for Rust"
-version = "0.12.0"
+version = "0.13.0"
 edition = "2021"
-# The floor is set by the dependency graph, not by this crate's own syntax.
-# `llama-cpp-sys-4`'s `ureq` build-dependency pulls url -> idna -> icu_*, which
-# declare 1.88; this crate's own code only needs 1.82 (for `&raw const`). Lower
-# it only after checking the graph again:
+# The floor was set by the dependency graph, not by this crate's own syntax:
+# `llama-cpp-sys-4`'s ureq 2 build-dependency pulled url -> idna -> icu_*, which
+# declare 1.88. ureq 3 does not, and the graph now declares at most 1.85; this
+# crate's own code only needs 1.82 (for `&raw const`). Lower it only after the
+# `msrv` CI job passes on the new value, and recheck the graph with:
 #   cargo metadata | jq -r '.packages[]|select(.rust_version)|.rust_version'
 rust-version = "1.88"
 license = "MIT OR Apache-2.0"
@@ -17,7 +18,7 @@ categories = ["api-bindings", "science"]
 
 [dependencies]
 enumflags2 = "0.7.12"
-llama-cpp-sys-4 = { path = "../llama-cpp-sys-4", version = "0.12.0" }
+llama-cpp-sys-4 = { path = "../llama-cpp-sys-4", version = "0.13.0" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

@@ -282,6 +282,11 @@ impl ChatTemplates {
             .as_deref()
             .map(CString::new)
             .transpose()?;
+        let tool_choice = params
+            .tool_choice_json
+            .as_deref()
+            .map(CString::new)
+            .transpose()?;
 
         let raw_params = sys::chat_shim_apply_params {
             messages_json: messages.as_ptr(),
@@ -298,6 +303,7 @@ impl ChatTemplates {
             add_bos: params.add_bos,
             add_eos: params.add_eos,
             force_pure_content: params.force_pure_content,
+            tool_choice_json: opt_ptr(tool_choice.as_ref()),
         };
 
         // Two-call protocol: size, then fill. The shim fills `result` on both
@@ -368,6 +374,7 @@ pub struct ChatApplyParams {
     json_schema: Option<String>,
     template_kwargs_json: Option<String>,
     tool_choice: ToolChoice,
+    tool_choice_json: Option<String>,
     reasoning_format: ReasoningFormat,
     add_generation_prompt: bool,
     enable_thinking: bool,
@@ -389,6 +396,7 @@ impl ChatApplyParams {
             json_schema: None,
             template_kwargs_json: None,
             tool_choice: ToolChoice::Auto,
+            tool_choice_json: None,
             reasoning_format: ReasoningFormat::Auto,
             add_generation_prompt: true,
             enable_thinking: true,
@@ -446,6 +454,26 @@ impl ChatApplyParams {
     #[must_use]
     pub fn with_tool_choice(mut self, choice: ToolChoice) -> Self {
         self.tool_choice = choice;
+        self.tool_choice_json = None;
+        self
+    }
+
+    /// Set the tool choice from an `OpenAI` `tool_choice` JSON value,
+    /// replacing [`Self::with_tool_choice`].
+    ///
+    /// Unlike [`ToolChoice`] this can name functions: `{"type": "function",
+    /// "function": {"name": "…"}}` requires a call to that one tool, and
+    /// `{"type": "allowed_tools", "allowed_tools": {"mode": "auto" |
+    /// "required", "tools": […]}}` restricts the model to a subset. The other
+    /// tools stay visible to the template; only the grammar is narrowed.
+    /// A JSON string — `"auto"`, quotes included — works too.
+    ///
+    /// llama.cpp parses this in [`ChatTemplates::apply`], which fails with
+    /// [`ChatError`] unless every named function matches exactly one tool in
+    /// [`Self::with_tools`].
+    #[must_use]
+    pub fn with_tool_choice_oaicompat(mut self, tool_choice_json: impl Into<String>) -> Self {
+        self.tool_choice_json = Some(tool_choice_json.into());
         self
     }
 

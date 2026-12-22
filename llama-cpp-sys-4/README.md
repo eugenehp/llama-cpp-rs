@@ -6,7 +6,7 @@
 Raw `bindgen`-generated bindings to [llama.cpp](https://github.com/ggml-org/llama.cpp),
 plus the C/C++ build logic that compiles the library.
 
-**llama.cpp version:** `1c2adc75f6 (b12388, incl. v1.0.0)` · **Crate version:** 0.12.0
+**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` · **Crate version:** 0.13.0
 
 Unless you need access to a symbol not yet exposed by [`llama-cpp-4`](../llama-cpp-4/),
 use that crate instead — it provides a safe API over these raw bindings.
@@ -48,7 +48,7 @@ use llama_cpp_4::prelude::*;
 
 DFlash2 drafting (grouped dynamic depthwise convolution + candidate selector)
 merged upstream in [#27342](https://github.com/ggml-org/llama.cpp/pull/27342)
-(`b10658`) and ships in the vendored `b11829`, so it needs no build feature — the `dflash2`
+(`b10658`) and ships in the vendored `b13588`, so it needs no build feature — the `dflash2`
 feature and `patches/0006-dflash2.patch` that carried the pre-merge code are
 gone. Converting a checkpoint uses upstream's own `convert_hf_to_gguf.py`.
 
@@ -75,7 +75,7 @@ cargo build -p llama-cpp-sys-4 --features prebuilt
 
 # Prefetch manually, then build
 ./scripts/fetch-prebuilt.sh
-export LLAMA_PREBUILT_DIR=target/llama-prebuilt-cache/0.12.0/llama-prebuilt-...
+export LLAMA_PREBUILT_DIR=target/llama-prebuilt-cache/0.13.0/llama-prebuilt-...
 cargo build -p llama-cpp-sys-4
 ```
 
@@ -219,6 +219,11 @@ running summary.
 | `llama_vocab_cls` | `llama_vocab_bos` — the same token wherever either was defined | b12388 |
 | `common_fit_params(const char *)` | `common_fit_params(const std::vector<std::string> &, …, const common_fit_extra_model *)` — shimmed as `common_fit_params_one`, since bindgen renders a by-reference `std::vector` as an opaque byte array | b12388 |
 | `common_get_device_memory_data` (8 args) | 9 args: paths became a `std::vector<std::string>`, plus an `hp_ngl_skip` out-param | b12388 |
+| `llama_decision_order` + `llama_batch_ext_set_decision_order` | `llama_pool_span_type`: entries join a span with `llama_batch_ext_set_pool_span`, the span gets a role with `llama_batch_ext_set_pool_span_type`, and results are read per span with `llama_get_embeddings_pool_span` | b13588 |
+| `llama_batch_ext_set_decision_group` | `llama_batch_ext_set_attn_scope` | b13588 |
+| `common_chat_tool_choice` (enum) | a struct holding a `common_chat_tool_choice_mode` plus allowed tool names; the shim takes the mode in `tool_choice`, or the full `OpenAI` form in `tool_choice_json` | b13588 |
+| `common_chat_tool_choice_parse_oaicompat(const std::string &)` | takes `(const common_json &, const std::vector<common_chat_tool> &)` | b13588 |
+| `common_chat_prompt_part::is_input` (field) | `is_input()`, derived from a `mark` bitmask | b13588 |
 
 ---
 

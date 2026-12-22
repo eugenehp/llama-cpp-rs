@@ -30,7 +30,7 @@ members = [
 
 [workspace.dependencies]
 # core library deps
-thiserror = "2.0.18"
+thiserror = "2.0.21"
 tracing = "0.1"
 
 # examples and benchmarks
@@ -38,10 +38,10 @@ hf-hub = { version = "=1.0.0", features = ["blocking"] }
 criterion = "0.8.2"
 pprof = "0.15.0"
 bindgen = "0.73.2"
-cc = "1.2.63"
-anyhow = "1.0.102"
-clap = { version = "4.6.1", features = ["derive"] }
-encoding_rs = "0.8.35"
+cc = "1.15.0"
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+encoding_rs = "0.8.44"
 
 [workspace.lints.rust]
 missing_docs = { level = "warn" }

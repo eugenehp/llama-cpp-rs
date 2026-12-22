@@ -2088,8 +2088,11 @@ impl LlamaModel {
     /// Decision models (`clef`, `nimble`, `pplx-decider`, the `d1` family)
     /// score a list of options rather than generating text: you mark each
     /// option's span with
-    /// [`LlamaBatchExt::set_decision_order`](crate::llama_batch_ext::LlamaBatchExt::set_decision_order),
-    /// decode, and read one score per option out of the embeddings. These are
+    /// [`LlamaBatchExt::set_pool_span`](crate::llama_batch_ext::LlamaBatchExt::set_pool_span)
+    /// and
+    /// [`LlamaBatchExt::set_pool_span_type`](crate::llama_batch_ext::LlamaBatchExt::set_pool_span_type),
+    /// decode, and read one score per option span with
+    /// [`LlamaContext::pool_span_score`](crate::context::LlamaContext::pool_span_score). These are
     /// the names those scores belong to — without them you have a vector of
     /// numbers and no way to say which option each is for.
     ///

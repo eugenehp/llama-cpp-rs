@@ -188,33 +188,33 @@ impl From<LlamaProcessType> for llama_cpp_sys_4::llama_process_type {
     }
 }
 
-/// What a joint decision head (`clef` and friends) reads an entry as.
+/// What a pool span is read as.
 ///
-/// Mirrors `llama_decision_order`
-/// ([llama.cpp #29831](https://github.com/ggml-org/llama.cpp/pull/29831)). A
-/// run of entries sharing a value is one span, spans are separated by entries
-/// marked [`Self::None`], and an option belongs to the last question before it.
-/// Only decision models read this; everything else leaves it at
-/// [`Self::None`].
+/// Mirrors `llama_pool_span_type`, which replaced `llama_decision_order` in
+/// llama.cpp #33305. [`Self::Default`] spans are pooled with the context's
+/// pooling type; the `Decision*` roles are read by a joint decision head
+/// (`clef` and friends, [llama.cpp
+/// #29831](https://github.com/ggml-org/llama.cpp/pull/29831)), where an option
+/// belongs to the last question before it.
 #[allow(clippy::unnecessary_cast)]
 #[repr(u32)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LlamaDecisionOrder {
-    /// Not read by the decision head. The default.
+pub enum LlamaPoolSpanType {
+    /// Pooled with the context pooling type. The default.
     #[default]
-    None = llama_cpp_sys_4::LLAMA_DECISION_ORDER_NONE as u32,
+    Default = llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DEFAULT as u32,
     /// Text of a question.
-    QuestionNoul = llama_cpp_sys_4::LLAMA_DECISION_ORDER_QUESTION_NOUL as u32,
+    DecisionQuestionNoul = llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_NOUL as u32,
     /// Question asking for a choice between the options that follow.
-    QuestionChoice = llama_cpp_sys_4::LLAMA_DECISION_ORDER_QUESTION_CHOICE as u32,
+    DecisionQuestionChoice = llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_CHOICE as u32,
     /// Question asking for a score.
-    QuestionScore = llama_cpp_sys_4::LLAMA_DECISION_ORDER_QUESTION_SCORE as u32,
+    DecisionQuestionScore = llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DECISION_QUESTION_SCORE as u32,
     /// Text of an option belonging to the preceding question.
-    Option = llama_cpp_sys_4::LLAMA_DECISION_ORDER_OPTION as u32,
+    DecisionOption = llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DECISION_OPTION as u32,
 }
 
-impl From<LlamaDecisionOrder> for llama_cpp_sys_4::llama_decision_order {
-    fn from(value: LlamaDecisionOrder) -> Self {
+impl From<LlamaPoolSpanType> for llama_cpp_sys_4::llama_pool_span_type {
+    fn from(value: LlamaPoolSpanType) -> Self {
         value as u32 as Self
     }
 }
@@ -288,6 +288,13 @@ pub enum BatchExtError {
     /// The entry already carries a state embedding; llama.cpp allows one.
     #[error("entry {0} already has a state embedding")]
     StateAlreadySet(i32),
+    /// A pool span id was negative, or zero where a span is required: `0`
+    /// means "no span" and cannot be given a type.
+    #[error("pool span id {0} is out of range")]
+    InvalidSpan(i32),
+    /// An attention scope was negative.
+    #[error("attention scope {0} is out of range")]
+    InvalidAttnScope(i32),
     /// llama.cpp rejected an embedding: the row width matches neither the
     /// decoder nor the encoder input width, or (for a state embedding) this
     /// context takes none — only an MTP context does. The specific reason is in
@@ -916,33 +923,98 @@ impl LlamaBatchExt {
         Ok(())
     }
 
-    /// Mark what a joint decision head should read this entry as.
+    /// Put an entry into pool span `span`; `0` (the default) takes it out.
     ///
-    /// Only decision models (`clef` and friends) look at this; see
-    /// [`LlamaDecisionOrder`].
+    /// A span is one run of entries in one sequence, and spans cannot overlap.
+    /// With mean, CLS or last pooling each span is pooled on its own instead
+    /// of each sequence; a decision head reads spans by their
+    /// [`LlamaPoolSpanType`]. Read the result back with
+    /// [`LlamaContext::embeddings_pool_span`](crate::context::LlamaContext::embeddings_pool_span)
+    /// or [`LlamaContext::pool_span_score`](crate::context::LlamaContext::pool_span_score).
+    /// A batch with spans must fit in one ubatch, and holds at most
+    /// [`LlamaContext::n_spans_max`](crate::context::LlamaContext::n_spans_max)
+    /// of them.
+    ///
+    /// Wraps `llama_batch_ext_set_pool_span`.
     ///
     /// # Errors
     ///
-    /// [`BatchExtError::NoSuchEntry`] for a stale handle.
-    pub fn set_decision_order(
-        &mut self,
-        entry: BatchEntry,
-        order: LlamaDecisionOrder,
-    ) -> Result<(), BatchExtError> {
+    /// [`BatchExtError::NoSuchEntry`] for a stale handle, or
+    /// [`BatchExtError::InvalidSpan`] for a negative span.
+    pub fn set_pool_span(&mut self, entry: BatchEntry, span: i32) -> Result<(), BatchExtError> {
         self.check_entry(entry)?;
+        if span < 0 {
+            return Err(BatchExtError::InvalidSpan(span));
+        }
         // SAFETY: `self.raw` is live, `check_entry` proved `entry.0` exists,
-        // and `order.into()` can only produce one of the `llama_decision_order`
-        // discriminants.
+        // and `span` is a scalar llama.cpp range-checks.
         let ok = unsafe {
-            llama_cpp_sys_4::llama_batch_ext_set_decision_order(
-                self.raw.as_ptr(),
-                entry.0,
-                order.into(),
-            )
+            llama_cpp_sys_4::llama_batch_ext_set_pool_span(self.raw.as_ptr(), entry.0, span)
         };
         debug_assert!(
             ok,
-            "set_decision_order rejected an entry that check_entry accepted"
+            "set_pool_span rejected an entry that check_entry accepted"
+        );
+        Ok(())
+    }
+
+    /// Set what pool span `span` is read as.
+    ///
+    /// Only decision models (`clef` and friends) read the `Decision*` roles;
+    /// see [`LlamaPoolSpanType`].
+    ///
+    /// Wraps `llama_batch_ext_set_pool_span_type`.
+    ///
+    /// # Errors
+    ///
+    /// [`BatchExtError::InvalidSpan`] unless `span` is positive.
+    pub fn set_pool_span_type(
+        &mut self,
+        span: i32,
+        span_type: LlamaPoolSpanType,
+    ) -> Result<(), BatchExtError> {
+        if span <= 0 {
+            return Err(BatchExtError::InvalidSpan(span));
+        }
+        // SAFETY: `self.raw` is live, `span` is positive, and
+        // `span_type.into()` can only produce a `llama_pool_span_type`
+        // discriminant.
+        let ok = unsafe {
+            llama_cpp_sys_4::llama_batch_ext_set_pool_span_type(
+                self.raw.as_ptr(),
+                span,
+                span_type.into(),
+            )
+        };
+        debug_assert!(ok, "set_pool_span_type rejected a positive span");
+        Ok(())
+    }
+
+    /// Put an entry into attention scope `scope`.
+    ///
+    /// For entries packed after a shared prefix in one sequence: scope `0`
+    /// (the default) is seen by all, and a scope `k > 0` is hidden from other
+    /// scopes in full-attention layers. Contexts without memory only.
+    ///
+    /// Wraps `llama_batch_ext_set_attn_scope`, which replaced
+    /// `llama_batch_ext_set_decision_group`.
+    ///
+    /// # Errors
+    ///
+    /// [`BatchExtError::NoSuchEntry`] for a stale handle, or
+    /// [`BatchExtError::InvalidAttnScope`] for a negative scope.
+    pub fn set_attn_scope(&mut self, entry: BatchEntry, scope: i32) -> Result<(), BatchExtError> {
+        self.check_entry(entry)?;
+        if scope < 0 {
+            return Err(BatchExtError::InvalidAttnScope(scope));
+        }
+        // SAFETY: as `set_pool_span`.
+        let ok = unsafe {
+            llama_cpp_sys_4::llama_batch_ext_set_attn_scope(self.raw.as_ptr(), entry.0, scope)
+        };
+        debug_assert!(
+            ok,
+            "set_attn_scope rejected an entry that check_entry accepted"
         );
         Ok(())
     }
@@ -1053,14 +1125,14 @@ mod tests {
     }
 
     #[test]
-    fn decision_order_maps_onto_the_sys_constants() {
+    fn pool_span_type_maps_onto_the_sys_constants() {
         assert_eq!(
-            llama_cpp_sys_4::llama_decision_order::from(LlamaDecisionOrder::None),
-            llama_cpp_sys_4::LLAMA_DECISION_ORDER_NONE
+            llama_cpp_sys_4::llama_pool_span_type::from(LlamaPoolSpanType::Default),
+            llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DEFAULT
         );
         assert_eq!(
-            llama_cpp_sys_4::llama_decision_order::from(LlamaDecisionOrder::Option),
-            llama_cpp_sys_4::LLAMA_DECISION_ORDER_OPTION
+            llama_cpp_sys_4::llama_pool_span_type::from(LlamaPoolSpanType::DecisionOption),
+            llama_cpp_sys_4::LLAMA_POOL_SPAN_TYPE_DECISION_OPTION
         );
     }
 }
