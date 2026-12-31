@@ -100,6 +100,9 @@ include = [
     # fails to configure. Same trap as `ggml-version.h.in`, noted above.
     "/llama.cpp/ggml/src/ggml-et/**/*",
     "/llama.cpp/ggml/src/ggml-hexagon/**/*",
+    # GGML_HGGC (new in b13844) is registered unconditionally too, like HRX
+    # below.
+    "/llama.cpp/ggml/src/ggml-hggc/**/*",
     "/llama.cpp/ggml/src/ggml-hip/**/*",
     # GGML_HRX (experimental) defaults OFF but is registered unconditionally,
     # the same trap as ET and OPENVINO above.

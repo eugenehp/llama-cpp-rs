@@ -20,7 +20,7 @@ mismatched draft/target pair is a typed Rust error, not a dead process.
 | [`llama-cpp-4`](llama-cpp-4/) | Safe high-level API | [![](https://img.shields.io/crates/v/llama-cpp-4.svg)](https://crates.io/crates/llama-cpp-4) |
 | [`llama-cpp-sys-4`](llama-cpp-sys-4/) | Raw bindgen bindings | [![](https://img.shields.io/crates/v/llama-cpp-sys-4.svg)](https://crates.io/crates/llama-cpp-sys-4) |
 
-**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` (Dec 2026)
+**llama.cpp version:** `4a14631660 (b13844, incl. v1.2.0)` (Dec 2026)
 
 ---
 

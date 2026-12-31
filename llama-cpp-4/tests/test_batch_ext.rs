@@ -654,6 +654,74 @@ fn moe_cache_size_is_refused_by_a_model_that_cannot_honour_it() {
     assert!(ctx.n_ctx() >= N_CTX);
 }
 
+#[test]
+fn moe_cache_host_size_round_trips() {
+    let params = LlamaContextParams::default().with_moe_cache_host_size(64 * 1024 * 1024);
+    assert_eq!(params.moe_cache_host_size(), 64 * 1024 * 1024);
+    assert_eq!(LlamaContextParams::default().moe_cache_host_size(), 0);
+}
+
+/// The host tier is only read when a device budget is set, so on its own it
+/// must not turn a context the model can build into a refused one.
+#[test]
+fn moe_cache_host_size_alone_does_not_refuse_the_context() {
+    let _guard = llama_guard();
+    let Some(model) = load_full_model() else {
+        skip_no_model();
+        return;
+    };
+
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(N_CTX))
+        .with_n_batch(N_CTX)
+        .with_moe_cache_host_size(64 * 1024 * 1024);
+    model
+        .new_context(backend(), params)
+        .expect("a host tier without a device budget is ignored");
+}
+
+#[test]
+fn activation_type_round_trips() {
+    assert_eq!(
+        LlamaContextParams::default().activation_type(),
+        GgmlType::F32 as llama_cpp_sys_4::ggml_type
+    );
+    let params = LlamaContextParams::default().with_activation_type(GgmlType::BF16);
+    assert_eq!(
+        params.activation_type(),
+        GgmlType::BF16 as llama_cpp_sys_4::ggml_type
+    );
+}
+
+/// llama.cpp accepts only F32 and BF16 activations, and falls back to F32 when
+/// BF16 is unsupported — so BF16 builds a context anywhere, while any other
+/// type is refused outright.
+#[test]
+fn activation_type_accepts_bf16_and_refuses_the_rest() {
+    let _guard = llama_guard();
+    let Some(model) = load_full_model() else {
+        skip_no_model();
+        return;
+    };
+
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(N_CTX))
+        .with_n_batch(N_CTX)
+        .with_activation_type(GgmlType::BF16);
+    model
+        .new_context(backend(), params)
+        .expect("BF16 activations are accepted, with an F32 fallback");
+
+    let params = LlamaContextParams::default()
+        .with_n_ctx(NonZeroU32::new(N_CTX))
+        .with_activation_type(GgmlType::Q8_0);
+    assert_eq!(
+        model.new_context(backend(), params).err(),
+        Some(LlamaContextLoadError::NullReturn),
+        "a quantized activation type must be refused"
+    );
+}
+
 // ============================================================
 // Pre-norm device rows and row-sourced entries (new in b12388)
 // ============================================================

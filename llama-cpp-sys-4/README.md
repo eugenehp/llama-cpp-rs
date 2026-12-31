@@ -6,7 +6,7 @@
 Raw `bindgen`-generated bindings to [llama.cpp](https://github.com/ggml-org/llama.cpp),
 plus the C/C++ build logic that compiles the library.
 
-**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` · **Crate version:** 0.13.0
+**llama.cpp version:** `4a14631660 (b13844, incl. v1.2.0)` · **Crate version:** 0.13.0
 
 Unless you need access to a symbol not yet exposed by [`llama-cpp-4`](../llama-cpp-4/),
 use that crate instead — it provides a safe API over these raw bindings.
@@ -48,7 +48,7 @@ use llama_cpp_4::prelude::*;
 
 DFlash2 drafting (grouped dynamic depthwise convolution + candidate selector)
 merged upstream in [#27342](https://github.com/ggml-org/llama.cpp/pull/27342)
-(`b10658`) and ships in the vendored `b13588`, so it needs no build feature — the `dflash2`
+(`b10658`) and ships in the vendored `b13844`, so it needs no build feature — the `dflash2`
 feature and `patches/0006-dflash2.patch` that carried the pre-merge code are
 gone. Converting a checkpoint uses upstream's own `convert_hf_to_gguf.py`.
 

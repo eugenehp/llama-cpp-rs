@@ -155,6 +155,39 @@ impl LlamaContextParams {
         self.context_params.moe_cache_size
     }
 
+    /// Set a host-RAM tier for the `MoE` expert cache, in bytes. `0` (the
+    /// default) disables it.
+    ///
+    /// Maps to `llama_context_params.moe_cache_host_size`
+    /// ([llama.cpp #33248](https://github.com/ggml-org/llama.cpp/pull/33248)).
+    /// The tier sits between the device cache and the model files, so experts
+    /// evicted from VRAM are served from RAM instead of being read from disk
+    /// again. It only takes effect together with a non-zero
+    /// [`with_moe_cache_size`](Self::with_moe_cache_size); on its own it is
+    /// ignored. Unlike the device budget it is best-effort: if llama.cpp cannot
+    /// allocate all of it, it logs a warning and uses what it got.
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use llama_cpp_4::context::params::LlamaContextParams;
+    /// let params = LlamaContextParams::default()
+    ///     .with_moe_cache_size(512 * 1024 * 1024)
+    ///     .with_moe_cache_host_size(2 * 1024 * 1024 * 1024);
+    /// assert_eq!(params.moe_cache_host_size(), 2 * 1024 * 1024 * 1024);
+    /// ```
+    #[must_use]
+    pub fn with_moe_cache_host_size(mut self, bytes: usize) -> Self {
+        self.context_params.moe_cache_host_size = bytes;
+        self
+    }
+
+    /// Get the host-RAM `MoE` expert cache tier in bytes. `0` means disabled.
+    #[must_use]
+    pub fn moe_cache_host_size(&self) -> usize {
+        self.context_params.moe_cache_host_size
+    }
+
     /// Use a unified KV buffer across input sequences.
     ///
     /// Maps to `llama_context_params.kv_unified`. Disabling can improve

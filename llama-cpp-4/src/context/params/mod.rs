@@ -603,6 +603,41 @@ impl LlamaContextParams {
         self.context_params.type_v
     }
 
+    /// Set the data type of the activations (**experimental**).
+    ///
+    /// Maps to `llama_context_params.type_act`
+    /// ([llama.cpp #33975](https://github.com/ggml-org/llama.cpp/pull/33975),
+    /// `--act-type` in the llama.cpp tools). Only [`GgmlType::F32`] (the
+    /// default) and [`GgmlType::BF16`] are accepted; any other type makes
+    /// [`new_context`](crate::model::LlamaModel::new_context) fail with
+    /// [`LlamaContextLoadError::NullReturn`](crate::LlamaContextLoadError::NullReturn).
+    /// `BF16` is a request: llama.cpp falls back to F32 when the model or the
+    /// devices do not support it.
+    ///
+    /// [`GgmlType::F32`]: crate::quantize::GgmlType::F32
+    /// [`GgmlType::BF16`]: crate::quantize::GgmlType::BF16
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use llama_cpp_4::context::params::LlamaContextParams;
+    /// use llama_cpp_4::quantize::GgmlType;
+    /// let params = LlamaContextParams::default()
+    ///     .with_activation_type(GgmlType::BF16);
+    /// assert_eq!(params.activation_type(), GgmlType::BF16 as llama_cpp_sys_4::ggml_type);
+    /// ```
+    #[must_use]
+    pub fn with_activation_type(mut self, ty: crate::quantize::GgmlType) -> Self {
+        self.context_params.type_act = ty as llama_cpp_sys_4::ggml_type;
+        self
+    }
+
+    /// Get the requested activation data type.
+    #[must_use]
+    pub fn activation_type(&self) -> llama_cpp_sys_4::ggml_type {
+        self.context_params.type_act
+    }
+
     /// Control the `TurboQuant` attention-rotation feature (llama.cpp PR #21038).
     ///
     /// By default, llama.cpp applies a Hadamard rotation to Q/K/V tensors

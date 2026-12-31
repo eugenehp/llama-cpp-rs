@@ -13,7 +13,7 @@ reliable, multimodal input (`mtmd`), speculative decoding including MTP and
 EAGLE3, quantization, LoRA, RPC, and tensor capture, alongside the usual
 tokenize / decode / sample loop.
 
-**llama.cpp version:** `a6e8ceb47e (b13588, incl. v1.2.0)` · **Crate version:** 0.13.0
+**llama.cpp version:** `4a14631660 (b13844, incl. v1.2.0)` · **Crate version:** 0.13.0
 
 ---
 

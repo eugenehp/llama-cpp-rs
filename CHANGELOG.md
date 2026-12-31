@@ -1,5 +1,39 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- [`LlamaContextParams::with_activation_type`] / `activation_type`, wrapping
+  the new `llama_context_params.type_act` (llama.cpp #33975, `--act-type`):
+  BF16 activations where the model and devices support them, F32 otherwise.
+  Only `GgmlType::F32` and `GgmlType::BF16` are accepted — any other type
+  makes `new_context` fail with `NullReturn`.
+- [`LlamaContextParams::with_moe_cache_host_size`] / `moe_cache_host_size`,
+  wrapping `llama_context_params.moe_cache_host_size` (#33248): a host-RAM
+  tier between the device `MoE` cache and the model files. It only applies
+  with a non-zero `with_moe_cache_size`, and is best-effort.
+
+### Fixed
+
+- `fit_params` compiles on Windows again: bindgen types C enumerators as
+  `i32` under MSVC but `u32` elsewhere, so the fit status is now compared in
+  `i64` (from nodea-sh's fork).
+
+### Changed
+
+- **llama.cpp**: vendored submodule updated to `4a14631660` (tag `b13844`)
+  from `a6e8ceb47e` (`b13588`) — 256 upstream commits, no new `v*` release.
+  - The public C API only gained the two `llama_context_params` fields above.
+    `RPC_PROTO_MAJOR_VERSION` is unchanged (12), so `rpc` clients and servers
+    from 0.13.0 still interoperate.
+  - Patches `0003`–`0005` re-cut against `b13844`: the same changed lines,
+    with context and offsets moved. Upstream's new DFly2 drafter (#35929)
+    keeps no state, so it inherits the fail-closed `set_state` default.
+  - New `ggml-hggc` backend directory added to the sys crate's `include`
+    list: like `ggml-hrx`, it is registered unconditionally, so a package
+    without it fails to configure.
+
 ## [0.13.0] - 2026-12-21
 
 ### Breaking

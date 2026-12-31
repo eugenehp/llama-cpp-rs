@@ -404,12 +404,17 @@ pub fn fit_params(
     };
 
     // `common_fit_params_one` widens `common_params_fit_status` to `int32_t`,
-    // because the enum lives in a header `ext_shim.h` does not include, while
-    // bindgen renders the enumerators as `u32`. Narrowing the status back is
-    // what lets the bindings' own constants be matched against, rather than
-    // values copied out of the header.
-    match u32::try_from(status) {
-        Ok(llama_cpp_sys_4::COMMON_PARAMS_FIT_STATUS_SUCCESS) => {
+    // because the enum lives in a header `ext_shim.h` does not include. bindgen
+    // types the enumerators by target - `u32` on Linux and macOS, `i32` with
+    // MSVC - so compare in `i64`, which holds both, against the bindings' own
+    // constants rather than values copied out of the header.
+    #[allow(clippy::cast_lossless, clippy::unnecessary_cast)]
+    let (success, failure) = (
+        llama_cpp_sys_4::COMMON_PARAMS_FIT_STATUS_SUCCESS as i64,
+        llama_cpp_sys_4::COMMON_PARAMS_FIT_STATUS_FAILURE as i64,
+    );
+    match i64::from(status) {
+        s if s == success => {
             model_params.params.tensor_split = tensor_split.as_mut_ptr();
             model_params.params.tensor_buft_overrides = tensor_buft_overrides.as_mut_ptr();
             Ok(FitParamsResult {
@@ -420,7 +425,7 @@ pub fn fit_params(
                 margins,
             })
         }
-        Ok(llama_cpp_sys_4::COMMON_PARAMS_FIT_STATUS_FAILURE) => Err(FitParamsError::CouldNotFit),
+        s if s == failure => Err(FitParamsError::CouldNotFit),
         _ => Err(FitParamsError::Failed),
     }
 }
